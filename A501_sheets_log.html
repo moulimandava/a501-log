@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Room A501 - Equipment Log (Google Sheets)</title>
+<style>
+  :root{
+    --bg:#f5f5f2; --card:#ffffff; --border:#dcdad2; --border-strong:#b8b5aa;
+    --text:#2c2c2a; --text-secondary:#5f5e5a; --text-muted:#888780;
+    --accent:#185fa5; --accent-bg:#e6f1fb;
+    --ok:#3b6d11; --ok-bg:#eaf3de;
+    --attn:#854f0b; --attn-bg:#faeeda;
+    --down:#993c1d; --down-bg:#faece7;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;
+    background:var(--bg); color:var(--text); padding:24px 16px 60px;
+  }
+  .wrap{max-width:640px; margin:0 auto;}
+  h1{font-size:20px; font-weight:600; margin:0 0 4px;}
+  .sub{font-size:13px; color:var(--text-secondary); margin:0 0 20px;}
+  .card{
+    background:var(--card); border:1px solid var(--border); border-radius:10px;
+    padding:20px; margin-bottom:20px;
+  }
+  label{font-size:12px; color:var(--text-secondary); display:block; margin:0 0 4px;}
+  select, input, textarea{
+    width:100%; padding:8px 10px; font-size:14px; border:1px solid var(--border-strong);
+    border-radius:6px; background:#fff; color:var(--text); font-family:inherit;
+  }
+  select:focus, input:focus, textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
+  .field{margin-bottom:12px;}
+  .row2{display:grid; grid-template-columns:1fr 1fr; gap:12px;}
+  button{
+    background:var(--accent); color:#fff; border:none; padding:10px 18px;
+    border-radius:6px; font-size:14px; font-weight:600; cursor:pointer;
+  }
+  button:hover{opacity:0.92;}
+  button:disabled{opacity:0.5; cursor:not-allowed;}
+  button.secondary{background:#fff; color:var(--text); border:1px solid var(--border-strong);}
+  .err{display:none; color:#a32d2d; font-size:13px; margin-top:8px;}
+  .confirm{display:none; color:var(--ok); font-size:13px; margin-top:10px;}
+  .warn-box{background:var(--attn-bg); color:var(--attn); border-radius:8px; padding:12px 16px; font-size:13px; margin-bottom:20px;}
+  .status-row{display:flex; align-items:center; gap:10px; margin-bottom:16px;}
+  .dot{width:8px; height:8px; border-radius:50%; background:var(--text-muted);}
+  .dot.on{background:var(--ok);}
+  .signed{font-size:13px; color:var(--text-secondary);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Room A501 - equipment log</h1>
+  <p class="sub">Signed-in entries write directly to the shared Google Sheet. Any computer, any employee, same spreadsheet.</p>
+
+  <div id="configWarning" class="warn-box" style="display:none;">
+    This page isn't configured yet. Open this file in a text editor and fill in
+    <code>CLIENT_ID</code> and <code>SPREADSHEET_ID</code> near the top of the &lt;script&gt; section.
+  </div>
+
+  <div class="card">
+    <div class="status-row">
+      <span class="dot" id="statusDot"></span>
+      <span class="signed" id="statusText">Not signed in</span>
+      <span style="flex:1;"></span>
+      <button class="secondary" id="signInBtn">Sign in with Google</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <label for="logSelect">Select machine</label>
+    <select id="logSelect"></select>
+  </div>
+
+  <div class="card" id="formCard"></div>
+</div>
+
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script>
+/* ============ CONFIG - fill these in after Google Cloud setup ============ */
+var CLIENT_ID = "YOUR_CLIENT_ID.apps.googleusercontent.com";
+var SPREADSHEET_ID = "YOUR_SPREADSHEET_ID";
+/* =========================================================================== */
+
+var SCOPES = "https://www.googleapis.com/auth/spreadsheets";
+
+var MACHINES = [
+  {key:"uvvis", sheet:"UV-VIS spectrometer", humidity:true},
+  {key:"plasma", sheet:"Plasma machine", humidity:false},
+  {key:"laser", sheet:"Fs laser (20W)", humidity:true},
+  {key:"ftir", sheet:"FTIR", humidity:true},
+  {key:"echem", sheet:"Electrochemical WS", humidity:false},
+  {key:"confocal", sheet:"3D confocal", humidity:false}
+];
+
+var tokenClient;
+var accessToken = null;
+
+if(CLIENT_ID.indexOf("YOUR_CLIENT_ID") === 0 || SPREADSHEET_ID.indexOf("YOUR_SPREADSHEET_ID") === 0){
+  document.getElementById("configWarning").style.display = "block";
+}
+
+window.addEventListener("load", function(){
+  if(typeof google === "undefined") return;
+  tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: CLIENT_ID,
+    scope: SCOPES,
+    callback: function(resp){
+      if(resp.error){
+        setStatus(false);
+        alert("Sign-in failed: " + resp.error);
+        return;
+      }
+      accessToken = resp.access_token;
+      setStatus(true);
+    }
+  });
+});
+
+document.getElementById("signInBtn").addEventListener("click", function(){
+  if(!tokenClient){ alert("Google sign-in library hasn't loaded yet. Wait a moment and try again."); return; }
+  tokenClient.requestAccessToken({prompt: accessToken ? "" : "consent"});
+});
+
+function setStatus(signedIn){
+  document.getElementById("statusDot").className = "dot" + (signedIn ? " on" : "");
+  document.getElementById("statusText").textContent = signedIn ? "Signed in - ready to log" : "Not signed in";
+  document.getElementById("signInBtn").textContent = signedIn ? "Switch account" : "Sign in with Google";
+}
+
+var select = document.getElementById("logSelect");
+MACHINES.forEach(function(m){
+  var opt = document.createElement("option");
+  opt.value = m.key; opt.textContent = m.sheet;
+  select.appendChild(opt);
+});
+select.addEventListener("change", render);
+
+function todayStr(){
+  return new Date().toISOString().slice(0,10);
+}
+
+function machineByKey(k){
+  return MACHINES.filter(function(m){ return m.key === k; })[0];
+}
+
+function render(){
+  var m = machineByKey(select.value);
+  var host = document.getElementById("formCard");
+
+  var humFields = m.humidity ?
+    '<div class="row2">' +
+      '<div class="field"><label>Humidity (%)</label><input type="number" id="f-hum" placeholder="45"></div>' +
+      '<div class="field"><label>Temp (&deg;C)</label><input type="number" id="f-temp" placeholder="22"></div>' +
+    '</div>' : '';
+
+  host.innerHTML =
+    '<div class="row2">' +
+      '<div class="field"><label>Date</label><input type="date" id="f-date"></div>' +
+      '<div class="field"><label>Operator</label><input type="text" id="f-op" placeholder="Your name"></div>' +
+    '</div>' +
+    '<div class="row2">' +
+      '<div class="field"><label>Start time</label><input type="time" id="f-start"></div>' +
+      '<div class="field"><label>End time</label><input type="time" id="f-end"></div>' +
+    '</div>' +
+    humFields +
+    '<div class="field"><label>Activity</label><input type="text" id="f-activity" placeholder="What was done"></div>' +
+    '<div class="field"><label>Machine status</label>' +
+      '<select id="f-status"><option value="OK">OK</option><option value="Attn">Attn - needs attention</option><option value="Down">Down - out of service</option></select>' +
+    '</div>' +
+    '<div class="field"><label>Notes</label><textarea id="f-notes" rows="2" placeholder="Optional"></textarea></div>' +
+    '<div class="err" id="f-err"></div>' +
+    '<button id="f-submit">Log entry to Google Sheet</button>' +
+    '<div class="confirm" id="f-confirm">Entry saved to the shared sheet.</div>';
+
+  document.getElementById("f-date").value = todayStr();
+
+  document.getElementById("f-submit").addEventListener("click", function(){
+    submitEntry(m);
+  });
+}
+
+function submitEntry(m){
+  var err = document.getElementById("f-err");
+  var confirm = document.getElementById("f-confirm");
+  err.style.display = "none";
+  confirm.style.display = "none";
+
+  if(!accessToken){
+    err.textContent = "Sign in with Google first.";
+    err.style.display = "block";
+    return;
+  }
+
+  var op = document.getElementById("f-op").value.trim();
+  var start = document.getElementById("f-start").value;
+  if(!op || !start){
+    err.textContent = "Enter operator name and start time first.";
+    err.style.display = "block";
+    return;
+  }
+
+  var row = [
+    document.getElementById("f-date").value,
+    start,
+    document.getElementById("f-end").value,
+    op
+  ];
+  if(m.humidity){
+    row.push(document.getElementById("f-hum").value, document.getElementById("f-temp").value);
+  }
+  row.push(
+    document.getElementById("f-activity").value,
+    document.getElementById("f-status").value,
+    document.getElementById("f-notes").value
+  );
+
+  var range = encodeURIComponent("'" + m.sheet + "'!A:I");
+  var url = "https://sheets.googleapis.com/v4/spreadsheets/" + SPREADSHEET_ID +
+            "/values/" + range + ":append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS";
+
+  var submitBtn = document.getElementById("f-submit");
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Saving...";
+
+  fetch(url, {
+    method: "POST",
+    headers: {
+      "Authorization": "Bearer " + accessToken,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ values: [row] })
+  })
+  .then(function(res){
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Log entry to Google Sheet";
+    if(!res.ok){
+      return res.json().then(function(body){
+        throw new Error((body.error && body.error.message) || "Request failed");
+      });
+    }
+    confirm.style.display = "block";
+    document.getElementById("f-op").value = "";
+    document.getElementById("f-activity").value = "";
+    document.getElementById("f-notes").value = "";
+    document.getElementById("f-start").value = "";
+    document.getElementById("f-end").value = "";
+    setTimeout(function(){ confirm.style.display = "none"; }, 2500);
+  })
+  .catch(function(e){
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Log entry to Google Sheet";
+    err.textContent = "Could not save: " + e.message;
+    err.style.display = "block";
+  });
+}
+
+render();
+</script>
+</body>
+</html>
